@@ -1,0 +1,48 @@
+name: Workspace root proof
+on:
+  push:
+    branches: [validation/workspace-root]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '20'
+          cache: yarn
+      - run: corepack enable && corepack prepare yarn@1.22.22 --activate
+      - run: yarn install --frozen-lockfile
+      - name: Verify candidate source
+        run: git diff --exit-code 88446fb2b573c731d50016ef5b588c46747d9325 -- packages/workspace-resolver .changeset/quiet-roots-resolve.md
+      - run: yarn workspace @modular-scripts/workspace-resolver build
+      - name: Confirm regression on unchanged base
+        run: |
+          node -e "const fs=require('fs'),cp=require('child_process');const f='packages/workspace-resolver/src/resolve-workspace.ts';fs.copyFileSync(f,f+'.candidate');fs.writeFileSync(f,cp.execFileSync('git',['show','e9615527cebabc41a1a921e9d94e714f20afcc4f:'+f]));"
+          set +e
+          yarn test --regex workspace-resolver > baseline.log 2>&1
+          result=$?
+          set -e
+          cat baseline.log
+          test "$result" -ne 0
+          node -e "const fs=require('fs');const s=fs.readFileSync('baseline.log','utf8').replace(/\u001b\[[0-9;]*m/g,'');if(!/3 failed, 34 passed, 37 total/.test(s))throw Error('Expected three regression failures and 34 passing controls');"
+      - name: Restore candidate
+        if: always()
+        run: node -e "const fs=require('fs');const f='packages/workspace-resolver/src/resolve-workspace.ts';if(fs.existsSync(f+'.candidate'))fs.renameSync(f+'.candidate',f);"
+      - name: Fixed resolver tests
+        run: yarn test --regex workspace-resolver
+      - run: yarn typecheck
